@@ -49,9 +49,7 @@ public class LockService extends Service {
 
         PendingIntent stopPending =
             PendingIntent.getService(
-                this,
-                1,
-                stopIntent,
+                this, 1, stopIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT |
                 PendingIntent.FLAG_IMMUTABLE
             );
@@ -59,14 +57,14 @@ public class LockService extends Service {
         startForeground(1,
             new Notification.Builder(this, "lock")
                 .setSmallIcon(android.R.drawable.ic_lock_lock)
-                .setContentTitle("Baby Touch Lock V2")
-                .setContentText("Tekan mangga 3 kali untuk buka")
+                .setContentTitle("Baby Touch Lock V3")
+                .setContentText("All Apps Touch Lock")
+                .setOngoing(true)
                 .addAction(
                     android.R.drawable.ic_menu_close_clear_cancel,
-                    "Hentikan kunci",
+                    "Hentikan kecemasan",
                     stopPending
                 )
-                .setOngoing(true)
                 .build()
         );
 
@@ -74,60 +72,88 @@ public class LockService extends Service {
     }
 
     @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
-
-        if(intent != null &&
-           "STOP_LOCK".equals(intent.getAction())) {
-
+    public int onStartCommand(
+        Intent intent, int flags, int startId
+    ) {
+        if (intent != null &&
+            "STOP_LOCK".equals(intent.getAction())) {
             stopSelf();
         }
 
         return START_NOT_STICKY;
     }
 
+    int dp(int n) {
+        return (int)(
+            n * getResources()
+                .getDisplayMetrics().density + 0.5f
+        );
+    }
+
     WindowManager.LayoutParams params(
-        int w, int h, int flags
+        int w, int h, boolean focus
     ) {
+        int flags =
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+
+        if (!focus) {
+            flags |=
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        }
 
         WindowManager.LayoutParams p =
             new WindowManager.LayoutParams(
-                w,
-                h,
+                w, h,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                flags |
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                flags,
                 PixelFormat.TRANSLUCENT
             );
 
         p.gravity = Gravity.TOP | Gravity.RIGHT;
 
-        if(Build.VERSION.SDK_INT >= 28) {
+        if (Build.VERSION.SDK_INT >= 28) {
             p.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams
                 .LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+
+        if (Build.VERSION.SDK_INT >= 30) {
+            p.setFitInsetsTypes(0);
         }
 
         return p;
     }
 
     void remove() {
-
-        if(overlay != null) {
-
+        if (overlay != null) {
             try {
                 wm.removeView(overlay);
-            } catch(Exception ignored) {}
+            } catch (Exception ignored) {}
 
             overlay = null;
         }
     }
 
-    int dp(int n) {
+    class TouchBlocker extends View {
 
-        return (int)(
-            n * getResources()
-                .getDisplayMetrics().density + 0.5f
-        );
+        TouchBlocker(Context context) {
+            super(context);
+            setClickable(true);
+            setBackgroundColor(0x00000000);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            return true;
+        }
+
+        @Override
+        public boolean onGenericMotionEvent(
+            MotionEvent event
+        ) {
+            return true;
+        }
     }
 
     void show(boolean state) {
@@ -143,69 +169,66 @@ public class LockService extends Service {
 
         root.setBackgroundColor(0x00000000);
 
-        root.setClickable(true);
+        if (state) {
 
-        root.setOnTouchListener((v, e) -> true);
+            TouchBlocker blocker =
+                new TouchBlocker(this);
 
-        Button b = new Button(this);
+            root.addView(
+                blocker,
+                new FrameLayout.LayoutParams(-1, -1)
+            );
+        }
 
-        b.setText(state ? "🔒" : "🔓");
+        Button lock = new Button(this);
 
-        b.setTextSize(20);
+        lock.setText(state ? "🔒" : "🔓");
+        lock.setTextSize(20);
+        lock.setPadding(0, 0, 0, 0);
 
-        b.setContentDescription(
-            state ? "Buka kunci" : "Kunci skrin"
-        );
-
-        FrameLayout.LayoutParams bp =
+        FrameLayout.LayoutParams lp =
             new FrameLayout.LayoutParams(
-                dp(56),
-                dp(56),
+                dp(56), dp(56),
                 Gravity.TOP | Gravity.RIGHT
             );
 
-        root.addView(b, bp);
+        root.addView(lock, lp);
 
-        b.setOnClickListener(v -> {
+        lock.setOnClickListener(v -> {
 
-            if(!locked) {
-
+            if (!locked) {
                 show(true);
                 return;
             }
 
+            if (pinOpen) return;
+
             long now = SystemClock.elapsedRealtime();
 
-            taps = now - last > 1000 ? 1 : taps + 1;
+            taps = now - last > 1500
+                ? 1 : taps + 1;
 
             last = now;
 
-            if(taps >= 3 && !pinOpen) {
-
+            if (taps >= 3) {
                 askPin(root);
             }
         });
 
         overlay = root;
 
-        WindowManager.LayoutParams p =
-            params(
-                state ? -1 : dp(56),
-                state ? -1 : dp(56),
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        try {
+            wm.addView(
+                root,
+                params(
+                    state ? -1 : dp(56),
+                    state ? -1 : dp(56),
+                    false
+                )
             );
-
-        if(state) {
-
-            p.flags |=
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
-
-            if(Build.VERSION.SDK_INT >= 30) {
-                p.setFitInsetsTypes(0);
-            }
+        } catch (Exception e) {
+            stopSelf();
         }
-
-        wm.addView(root, p);
     }
 
     void askPin(FrameLayout root) {
@@ -213,96 +236,98 @@ public class LockService extends Service {
         pinOpen = true;
         taps = 0;
 
-        LinearLayout panel = new LinearLayout(this);
+        LinearLayout panel =
+            new LinearLayout(this);
 
         panel.setOrientation(1);
-
         panel.setPadding(
-            dp(20),
-            dp(20),
-            dp(20),
-            dp(20)
+            dp(20), dp(20), dp(20), dp(20)
         );
 
         panel.setBackgroundColor(0xffeeeeee);
+        panel.setClickable(true);
 
         TextView label = new TextView(this);
 
         label.setText("Masukkan PIN 4 digit");
-
         label.setTextColor(0xff000000);
-
         label.setTextSize(18);
 
         panel.addView(label);
 
-        EditText e = new EditText(this);
+        EditText pin = new EditText(this);
 
-        e.setSingleLine(true);
+        pin.setSingleLine(true);
+        pin.setTextColor(0xff000000);
 
-        e.setInputType(
+        pin.setInputType(
             InputType.TYPE_CLASS_NUMBER |
             InputType.TYPE_NUMBER_VARIATION_PASSWORD
         );
 
-        e.setFilters(
-            new android.text.InputFilter[] {
+        pin.setFilters(
+            new android.text.InputFilter[]{
                 new android.text.InputFilter.LengthFilter(4)
             }
         );
 
-        panel.addView(e);
+        panel.addView(pin);
 
         Button ok = new Button(this);
-
-        ok.setText("Buka kunci");
-
+        ok.setText("BUKA KUNCI");
         panel.addView(ok);
 
         Button cancel = new Button(this);
-
-        cancel.setText("Batal");
-
+        cancel.setText("BATAL");
         panel.addView(cancel);
 
         root.addView(
             panel,
             new FrameLayout.LayoutParams(
-                dp(280),
-                -2,
-                Gravity.CENTER
+                dp(280), -2, Gravity.CENTER
             )
         );
 
         WindowManager.LayoutParams p =
-            params(-1, -1, 0);
+            params(-1, -1, true);
 
         p.softInputMode =
-            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+            WindowManager.LayoutParams
+            .SOFT_INPUT_ADJUST_RESIZE;
 
         wm.updateViewLayout(root, p);
 
-        e.requestFocus();
+        pin.requestFocus();
 
         ok.setOnClickListener(v -> {
 
-            String savedPin =
+            String saved =
                 getSharedPreferences("lock", 0)
                     .getString("pin", "1234");
 
-            if(e.getText().toString().equals(savedPin)) {
+            if (pin.getText().toString().equals(saved)) {
 
                 stopSelf();
 
             } else {
 
                 label.setText("PIN salah. Cuba lagi.");
-
-                e.setText("");
+                pin.setText("");
             }
         });
 
         cancel.setOnClickListener(v -> show(true));
+    }
+
+    @Override
+    public void onConfigurationChanged(
+        android.content.res.Configuration config
+    ) {
+        super.onConfigurationChanged(config);
+
+        if (overlay != null) {
+            show(locked);
+        }
     }
 
     @Override
